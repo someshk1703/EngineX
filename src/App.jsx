@@ -15,9 +15,6 @@ import {
   supabase,
   signInWithGoogle,
   signInWithGitHub,
-  signInWithEmail,
-  signUpWithEmail,
-  resetPasswordForEmail,
   signOut,
 } from './services/supabaseClient'
 import {
@@ -46,20 +43,13 @@ import {
   REFERENCE_DOCS,
   resolveModel,
 } from './services/claudeService'
+import ChapterNotes from './components/notebook/ChapterNotes'
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const PROGRESS_KEY  = 'enginex_progress'
-const NOTES_KEY     = 'enginex_notes'
 const STREAK_KEY    = 'enginex_streak'
 const THEME_KEY     = 'enginex_theme'
 const CONTENT_CACHE = 'enginex_content_cache'
-
-function loadNotes() {
-  try { return JSON.parse(localStorage.getItem(NOTES_KEY) || '{}') } catch { return {} }
-}
-function saveNotes(notes) {
-  localStorage.setItem(NOTES_KEY, JSON.stringify(notes))
-}
 
 function loadStreak() {
   try { return JSON.parse(localStorage.getItem(STREAK_KEY) || '{"count":0,"lastDate":null}') } catch { return { count: 0, lastDate: null } }
@@ -1120,17 +1110,8 @@ function ChatbotPanel({ chapter, isOpen, onClose, pendingQuestion, onPendingCons
 }
 
 // ─── Notes Panel ──────────────────────────────────────────────────────────────
-function NotesPanel({ chapterId }) {
+function NotesPanel({ chapterId, chapterTitle, chapterHtml }) {
   const [expanded, setExpanded] = useState(false)
-  const [notes, setNotes] = useState(() => loadNotes()[chapterId] || '')
-
-  const handleChange = (e) => {
-    const val = e.target.value
-    setNotes(val)
-    const all = loadNotes()
-    all[chapterId] = val
-    saveNotes(all)
-  }
 
   return (
     <div style={{ marginTop: 24, background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: 8, overflow: 'hidden' }}>
@@ -1147,21 +1128,13 @@ function NotesPanel({ chapterId }) {
       </button>
       {expanded && (
         <div style={{ padding: '0 16px 16px' }}>
-          <textarea
-            className="notes-textarea"
-            value={notes}
-            onChange={handleChange}
-            placeholder="Jot down key points, mnemonics, or things you want to remember..."
-            rows={6}
-          />
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 6 }}>
-            Auto-saved to browser storage
-          </div>
+          <ChapterNotes topicKey={chapterId} topicTitle={chapterTitle} chapterHtml={chapterHtml} />
         </div>
       )}
     </div>
   )
 }
+
 
 // ─── Chapter View ─────────────────────────────────────────────────────────────
 function ChapterView({ chapter, onBack, onStartQuiz, progress, onMarkRead }) {
@@ -1401,7 +1374,7 @@ function ChapterView({ chapter, onBack, onStartQuiz, progress, onMarkRead }) {
               </div>
 
               {/* Notes */}
-              <NotesPanel chapterId={chapter.id} />
+              <NotesPanel chapterId={chapter.id} chapterTitle={chapter.title} chapterHtml={markdownToHtml(content)} />
             </>
           )}
         </div>
@@ -2157,26 +2130,10 @@ function LandingPage({ onNavigate, onOpenSettings, progress }) {
 }
 
 // ─── App ──────────────────────────────────────────────────────────────────────
-// ─── Login / Signup Screen ────────────────────────────────────────────────────
-const inputStyle = {
-  width: '100%', padding: '12px 14px', borderRadius: 10, border: '1px solid var(--border-color)',
-  background: 'rgba(255,255,255,0.04)', color: 'var(--text-primary)', fontSize: '0.9rem',
-  outline: 'none', boxSizing: 'border-box', fontFamily: 'inherit',
-}
-
+// ─── Login Screen ─────────────────────────────────────────────────────────────
 function LoginScreen() {
-  const [mode, setMode]       = useState('signin') // 'signin' | 'signup' | 'forgot'
-  const [loading, setLoading] = useState(null) // 'google' | 'github' | 'email' | null
+  const [loading, setLoading] = useState(null) // 'google' | 'github' | null
   const [error, setError]     = useState(null)
-  const [notice, setNotice]   = useState(null)
-  const [fullName, setFullName]     = useState('')
-  const [email, setEmail]           = useState('')
-  const [password, setPassword]     = useState('')
-  const [confirmPwd, setConfirmPwd] = useState('')
-
-  const switchMode = (next) => {
-    setMode(next); setError(null); setNotice(null)
-  }
 
   const handleGoogle = async () => {
     setLoading('google'); setError(null)
@@ -2188,62 +2145,6 @@ function LoginScreen() {
     setLoading('github'); setError(null)
     const { error: err } = await signInWithGitHub()
     if (err) { setError(err.message); setLoading(null) }
-  }
-
-  const handleEmailSubmit = async (e) => {
-    e.preventDefault()
-    setError(null); setNotice(null)
-
-    if (!email || !password) { setError('Email and password are required.'); return }
-
-    if (mode === 'signup') {
-      if (password.length < 8) { setError('Password must be at least 8 characters.'); return }
-      if (password !== confirmPwd) { setError('Passwords do not match.'); return }
-
-      setLoading('email')
-      const { data, error: err } = await signUpWithEmail(email, password, fullName.trim())
-      setLoading(null)
-      if (err) { setError(err.message); return }
-      // Supabase obfuscates "email already registered" as a fake success with an empty
-      // identities array (no error) to prevent account enumeration — it does NOT update
-      // the existing account's password, so the password just entered here won't work.
-      if (data?.user && data.user.identities?.length === 0) {
-        setError('An account with this email already exists. Sign in instead, or use "Forgot password?" if you don\'t remember your credentials.')
-        setMode('signin')
-        return
-      }
-      // Supabase returns a user with no session when email confirmation is required.
-      if (data?.user && !data.session) {
-        setNotice('Account created! Check your inbox to confirm your email before signing in.')
-        setMode('signin')
-      }
-      return
-    }
-
-    if (mode === 'forgot') {
-      setLoading('email')
-      const { error: err } = await resetPasswordForEmail(email)
-      setLoading(null)
-      if (err) { setError(err.message); return }
-      setNotice('Password reset link sent — check your inbox.')
-      setMode('signin')
-      return
-    }
-
-    // signin
-    setLoading('email')
-    const { error: err } = await signInWithEmail(email, password)
-    setLoading(null)
-    if (err) {
-      // Supabase returns the same generic message for "wrong password" and "email not
-      // confirmed yet" to avoid leaking account state — surface both possibilities.
-      setError(
-        err.message === 'Invalid login credentials'
-          ? 'Invalid email or password. If you just signed up, make sure you\'ve confirmed your email first.'
-          : err.message
-      )
-      return
-    }
   }
 
   return (
@@ -2280,80 +2181,8 @@ function LoginScreen() {
         </p>
 
         <p style={{ color: 'var(--text-primary)', fontWeight: 600, fontSize: '1rem', marginBottom: 24 }}>
-          {mode === 'signup' ? 'Create your account' : mode === 'forgot' ? 'Reset your password' : 'Sign in to continue'}
+          Sign in to continue
         </p>
-
-        {/* Email / password form */}
-        <form onSubmit={handleEmailSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12, textAlign: 'left', marginBottom: 20 }}>
-          {mode === 'signup' && (
-            <input
-              type="text" placeholder="Full name" value={fullName}
-              onChange={e => setFullName(e.target.value)} style={inputStyle} autoComplete="name"
-            />
-          )}
-          <input
-            type="email" placeholder="Email" value={email} required
-            onChange={e => setEmail(e.target.value)} style={inputStyle} autoComplete="email"
-          />
-          {mode !== 'forgot' && (
-            <input
-              type="password" placeholder="Password" value={password} required
-              onChange={e => setPassword(e.target.value)} style={inputStyle}
-              autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-            />
-          )}
-          {mode === 'signup' && (
-            <input
-              type="password" placeholder="Confirm password" value={confirmPwd} required
-              onChange={e => setConfirmPwd(e.target.value)} style={inputStyle} autoComplete="new-password"
-            />
-          )}
-
-          {mode === 'signin' && (
-            <button type="button" onClick={() => switchMode('forgot')} style={{
-              alignSelf: 'flex-end', background: 'none', border: 'none', cursor: 'pointer',
-              color: 'var(--accent-cyan)', fontSize: '0.78rem', padding: 0,
-            }}>
-              Forgot password?
-            </button>
-          )}
-
-          <button
-            type="submit"
-            disabled={!!loading}
-            style={{
-              marginTop: 4, padding: '13px 20px', borderRadius: 10, border: 'none',
-              background: 'var(--accent-cyan)', color: '#04121a', fontWeight: 700,
-              cursor: loading ? 'not-allowed' : 'pointer', fontSize: '0.95rem',
-              opacity: loading && loading !== 'email' ? 0.5 : 1,
-            }}
-          >
-            {loading === 'email'
-              ? 'Please wait…'
-              : mode === 'signup' ? 'Create account' : mode === 'forgot' ? 'Send reset link' : 'Sign in'}
-          </button>
-        </form>
-
-        <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: 24 }}>
-          {mode === 'signup' ? (
-            <>Already have an account?{' '}
-              <button type="button" onClick={() => switchMode('signin')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', cursor: 'pointer', fontWeight: 600, padding: 0 }}>Sign in</button>
-            </>
-          ) : mode === 'forgot' ? (
-            <button type="button" onClick={() => switchMode('signin')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', cursor: 'pointer', fontWeight: 600, padding: 0 }}>Back to sign in</button>
-          ) : (
-            <>Don't have an account?{' '}
-              <button type="button" onClick={() => switchMode('signup')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', cursor: 'pointer', fontWeight: 600, padding: 0 }}>Sign up</button>
-            </>
-          )}
-        </p>
-
-        {/* Divider */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
-          <div style={{ flex: 1, height: 1, background: 'var(--border-color)' }} />
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.7rem', color: 'var(--text-secondary)', letterSpacing: 1 }}>OR</span>
-          <div style={{ flex: 1, height: 1, background: 'var(--border-color)' }} />
-        </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {/* Google */}
@@ -2404,11 +2233,6 @@ function LoginScreen() {
           </button>
         </div>
 
-        {notice && (
-          <p style={{ marginTop: 20, color: 'var(--accent-green, #2ecc71)', fontSize: '0.85rem', fontFamily: 'var(--font-mono)' }}>
-            ✓ {notice}
-          </p>
-        )}
         {error && (
           <p style={{ marginTop: 20, color: 'var(--accent-red, #ff4444)', fontSize: '0.85rem', fontFamily: 'var(--font-mono)' }}>
             ⚠ {error}
@@ -2465,7 +2289,6 @@ export default function App() {
   useEffect(() => { saveNav({ chapterId: selectedChapter?.id ?? null }) }, [selectedChapter])
   useEffect(() => { saveNav({ categoryId: selectedCategory?.id ?? null }) }, [selectedCategory])
   useEffect(() => { saveNav({ theoryCategoryId: selectedTheoryCategory?.id ?? null }) }, [selectedTheoryCategory])
-
   // ── Supabase auth ─────────────────────────────────────────────────────────
   const signOutPendingRef = useRef(null)
 
@@ -2798,7 +2621,6 @@ export default function App() {
           </div>
         )}
       </main>
-
       {/* Settings Modal */}
       {showSettings && (
         <SettingsModal
